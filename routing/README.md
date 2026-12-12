@@ -153,7 +153,6 @@ Na consola dos nós: `routes` mostra a tabela de rotas e o atraso medido de cada
 | [`tabela.py`](tabela.py) | Tabela de rotas e métrica (`melhor_que`, `_escolher`); lógica pura, sem rede |
 | [`router.py`](router.py) | Mensagens, medição do atraso, ativação, replicação e PING |
 | [`test_routing.py`](test_routing.py) | 27 testes: critérios da métrica, falhas, replicação, sem ciclos, 2 servidores × 2 fluxos |
-| [`COMO_FUNCIONA.md`](COMO_FUNCIONA.md) | Guia passo a passo, com o código de cada etapa |
 | [`../no_ott_router.py`](../no_ott_router.py) | Demo só do *routing* (vizinhos manuais, *frames* de texto) |
 
 ## ⏱️ Temporizadores
