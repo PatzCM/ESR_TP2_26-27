@@ -23,7 +23,9 @@
 #
 # Clients run with --no-gui (one log line per frame) so frames can be counted.
 # Logs: tools/logs_2x2/<node>.log. If the routers have no routes
-# ("Network is unreachable"), run tools/core_frr_ospf_fix.sh first.
+# ("Network is unreachable"), run `sudo sh tools/core_frr_ospf_fix.sh` first
+# (machines with FRR instead of Quagga; the scenario XMLs also run the same fix
+# as a session hook, frr_ospf_fix.sh, a few seconds after Start).
 # Needs streaming/videos/movie2.Mjpeg (python3 tools/make_video2.py).
 
 set -u
