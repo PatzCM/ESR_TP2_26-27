@@ -1,5 +1,5 @@
 {
-  "min_degree": 1,
+  "min_degree": 2,
   "nodes": {
     "Server":  {"ip": "10.0.0.20", "port": 5000},
     "Node1":   {"ip": "10.0.0.1",  "port": 5000},

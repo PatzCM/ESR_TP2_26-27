@@ -55,33 +55,39 @@ class OttNode:
             name, path = item.split("=", 1)
             self.served["%s/%s" % (args.id, name)] = path
 
-        self.router = Router(args.id, self.send, self.neighbors,
+        self.router = Router(args.id, self.node.send, self.node.alive_neighbors,
                              server_streams=list(self.served),
                              on_data=self.on_data)
+        self.node.attach_router(self.router.on_receive, ROUTING_TYPES, self.lock)
+        self.node.add_down_listener(self.on_down)
 
     # ---- what the overlay gives the router (INTERFACES.md section 3)
-    def send(self, to, data):
-        """Send to the neighbour with ID `to`; the overlay knows its address."""
+    """def send(self, to, data):
+        Send to the neighbour with ID `to`; the overlay knows its address.
         n = self.node.neighbors.get(to)
         if n is None:
             return
         try:
             self.node.sock.sendto(data, (n["ip"], n["port"]))
         except OSError as e:
-            self.node.log("ERRO", "send to %s failed: %s" % (to, e))
+            self.node.log("ERRO", "send to %s failed: %s" % (to, e))"""
 
-    def neighbors(self):
-        """IDs of the neighbours that are currently alive."""
+    """def neighbors(self):
+        IDs of the neighbours that are currently alive.
         with self.node.lock:
-            return [i for i, n in self.node.neighbors.items() if n["estado"] == "ativo"]
+            return [i for i, n in self.node.neighbors.items() if n["estado"] == "ativo"]"""
 
     # ---- video arriving for this node's own client
     def on_data(self, stream, payload):
         if self.receiver is not None:
             self.receiver.on_data(payload)
 
+    def on_down(self, nid):
+        with self.lock:
+            self.router.on_neighbor_down(nid)
+
     # ---- one receive loop for the whole node
-    def receive_loop(self):
+    """def receive_loop(self):
         n = self.node
         handlers = {"REGISTER": n.on_register, "NEED_NEIGHBOR": n.on_need_neighbor,
                     "NEIGHBORS": n.on_neighbors, "ERROR": n.on_error,
@@ -103,18 +109,13 @@ class OttNode:
                 elif msg.get("type") in handlers:
                     handlers[msg["type"]](msg, addr)
             except Exception as e:                      # one bad packet must not kill the node
-                n.log("AVISO", "bad datagram from %s: %r" % (addr[0], e))
+                n.log("AVISO", "bad datagram from %s: %r" % (addr[0], e))"""
 
     # ---- timers: router tick + tell the router when a neighbour goes down
     def tick_loop(self):
-        alive = set()
         while not self.node.parar.is_set():
-            now = set(self.neighbors())
             with self.lock:
-                for gone in alive - now:
-                    self.router.on_neighbor_down(gone)
                 self.router.tick()
-            alive = now
             self.node.parar.wait(0.2)
 
     # ---- start-up, same order as Pedro's main()
@@ -122,7 +123,7 @@ class OttNode:
         a, n = self.args, self.node
         if a.config:
             n.carregar_config(a.config)
-        threading.Thread(target=self.receive_loop, daemon=True).start()
+        threading.Thread(target=n.receber, daemon=True).start()
 
         if a.config:
             n.adicionar_manuais(a.neighbors)
