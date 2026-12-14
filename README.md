@@ -44,6 +44,7 @@ O contrato entre os módulos (mensagens, funções, temporizadores) está em **[
 │   ├── client.py              Receiver: buffer e reprodução (janela ou --no-gui)
 │   ├── test_local.py          testes sem rede (pedaços baralhados, 2% de perdas)
 │   ├── videos/movie.Mjpeg     vídeo de teste do livro
+│   ├── videos/movie2.Mjpeg    2.º vídeo (espelhado, cinzento, "VIDEO 2"), para distinguir as streams
 │   └── README.md              detalhes do módulo de streaming
 │
 ├── topology/                  Cenários do CORE (.xml)
@@ -52,7 +53,14 @@ O contrato entre os módulos (mensagens, funções, temporizadores) está em **[
 │   └── Cenario_final.xml      rede complexa da figura 1 do enunciado
 │
 ├── tests/
-│   └── test_integration_local.py   6 nós ott.py reais em 127.0.0.1, com falha de um nó
+│   ├── test_integration_local.py   6 nós ott.py reais em 127.0.0.1, com falha de um nó
+│   ├── test_two_servers_local.py   2 servidores × 2 streams, 4 clientes, 9 nós, com falha
+│   └── test_final_local.py         cenário final (cenarioF.json, 20 nós) em 127.0.0.1, com falha
+│
+├── tools/
+│   ├── core_final_2x2.sh      cenário final no CORE: arranca os 20 nós, mede frames/s e a falha
+│   ├── core_frr_ospf_fix.sh   liga o OSPF nas máquinas com FRR em vez de Quagga
+│   └── make_video2.py         gera o movie2.Mjpeg a partir do movie.Mjpeg
 │
 ├── no_ott_router.py           demo só de routing (UDP, vizinhos manuais, frames de texto)
 ├── exemplos/no_ott.py         Etapa 0/1: nó UDP full-duplex com HELLO
@@ -144,6 +152,13 @@ O ID de uma stream inclui o servidor (`Server1/video1`, `Server2/video1`), por i
 cd routing && python3 -m unittest -v test_routing && cd ..   # routing, < 1 s
 python3 streaming/test_local.py                               # streaming, sem rede
 python3 tests/test_integration_local.py                       # 3 módulos, 6 nós, ~35 s
+python3 tests/test_two_servers_local.py                       # 2 servidores × 2 streams, ~35 s
+python3 tests/test_final_local.py [nó]                        # cenário final, 20 nós, ~75 s
+```
+
+### Cenário final no CORE
+```bash
+sudo bash tools/core_final_2x2.sh test        # arranca os 20 nós, mede, mata o n9, mede a falha, pára
 ```
 
 ### No CORE
@@ -177,7 +192,7 @@ Para testar a métrica: no CORE, duplo clique num link → *delay* (ex. 50 ms) e
 | 6 | Rotas alternativas e vários clientes em simultâneo | Routing | ✅ testado em simulação e localmente; ⚠️ falta no CORE |
 | 7 | Rede monitorizada; rotas atualizadas com entrada/saída de nós e mudanças nas condições da rede | Routing + Overlay | ✅ PROBE + ANNOUNCE periódico; ⚠️ recuperação lenta (~5 s) |
 | 8 | Os nós reenviam todos os dados de acordo com a tabela | Routing | ✅ replicação por destino ativo, anti-ciclos |
-| 9 | Pelo menos 2 servidores, cada um com pelo menos 2 streams | Streaming + Integração | ⚠️ suportado (`--serve` repetido), falta configurar e testar no CORE |
+| 9 | Pelo menos 2 servidores, cada um com pelo menos 2 streams | Streaming + Integração | ✅ n16 e n20 com 2 streams cada (`tools/core_final_2x2.sh`), testado localmente com 20 nós; ⚠️ falta correr no CORE |
 | 10 | Métricas da rede na construção das rotas | Routing | ✅ 1.º atraso medido, 2.º saltos (desempate), como definido com o docente |
 | — | Etapa 3: PING que regista o caminho | Routing | ✅ |
 | — | Etapa 4: servidor lê o vídeo e envia pacotes numerados; cliente reproduz numa janela | Streaming | ✅ |
@@ -217,9 +232,9 @@ Os requisitos 5, 6, 8 e 10 e a Etapa 3 estão implementados e têm 27 testes aut
 
 A Etapa 4 está implementada (leitura do `movie.Mjpeg`, pacotes numerados e fragmentados, deteção de perdas e reprodução com buffer). Falta:
 
-- 🔴 **2 servidores × 2 streams no CORE (requisito 9).** O código já o suporta (`--serve video1=… --serve video2=…` em dois servidores diferentes). Falta pô-lo a correr no cenário final, com clientes a ver streams diferentes ao mesmo tempo. Se houver só um ficheiro de vídeo, pode servir-se o mesmo ficheiro com nomes diferentes, mas fica mais convincente com vídeos distintos.
-- 🟡 **Atualizar `streaming/README.md`**: ainda diz que `server_id` é o IP e que o `OverlayTransport` está por fazer, e está em inglês.
-- 🟡 **Medições no cliente** para o relatório: frames recebidos por segundo, frames perdidos e atraso extremo a extremo (o pacote já leva `timestamp_ms`). Escrevê-las num log de 1 em 1 s.
+- ✅ **2 servidores × 2 streams (requisito 9):** n16 e n20, 2 vídeos distintos (`movie.Mjpeg` e `movie2.Mjpeg`), 5 clientes. Passa localmente com os 20 nós do cenário final (`tests/test_final_local.py`): 20 frames/s em todos os clientes, cada um só recebe a sua stream, e todos recuperam depois da queda de um nó.
+- ✅ **Servidor reiniciado:** o cliente deixava de mostrar vídeo (os frames novos voltam a ser numerados a partir de 1 e eram descartados como "atrasados"). Corrigido no `Reassembler`, com teste em `streaming/test_local.py`.
+- 🔴 **Correr `tools/core_final_2x2.sh test` no CORE** e guardar os números (frames/s e tempo sem vídeo) para o relatório.
 
 ### Integração (todos)
 

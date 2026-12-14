@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+<meta charset="utf-8">
+<title>ESR TP2 — Serviço Over-the-Top para entrega de multimédia</title>
+<style>
+  @page { size: A4; margin: 46mm 40mm 44mm 40mm;
+          @bottom-center { content: counter(page); font: 9pt "Times New Roman", serif; } }
+  html { font-family: "Times New Roman", Times, serif; font-size: 10pt; line-height: 1.32; color: #000; }
+  body { margin: 0; text-align: justify; hyphens: auto; }
+  h1.title { font-size: 14pt; font-weight: bold; text-align: center; margin: 0 0 9pt; line-height: 1.25; }
+  .authors { text-align: center; font-size: 10pt; margin-bottom: 5pt; }
+  .inst { text-align: center; font-size: 9pt; margin-bottom: 14pt; line-height: 1.3; }
+  .abstract { font-size: 9pt; margin: 0 6mm 4pt; line-height: 1.3; }
+  .keywords { font-size: 9pt; margin: 0 6mm 14pt; }
+  h2 { font-size: 12pt; font-weight: bold; margin: 15pt 0 6pt; text-align: left; break-after: avoid; }
+  h3 { font-size: 10pt; font-weight: bold; margin: 9pt 0 3pt; text-align: left; break-after: avoid; }
+  p { margin: 0; text-indent: 1.4em; }
+  h2 + p, h3 + p, figure + p, table + p, .tcap + table + p, ul + p, pre + p, .noind { text-indent: 0; }
+  ul { margin: 3pt 0 4pt; padding-left: 1.6em; }
+  li { margin-bottom: 1.5pt; }
+  code, .mono { font-family: Consolas, "Courier New", monospace; font-size: 8.4pt; }
+  pre { font-family: Consolas, "Courier New", monospace; font-size: 7.8pt; line-height: 1.25;
+        margin: 4pt 0 6pt; padding: 0; white-space: pre-wrap; text-align: left; }
+  figure { margin: 8pt 0 8pt; text-align: center; break-inside: avoid; }
+  figure img { max-width: 100%; }
+  figcaption, .tcap { font-size: 9pt; text-align: center; margin-top: 4pt; line-height: 1.25; }
+  .tcap { margin: 8pt 0 3pt; break-after: avoid; }
+  figcaption b, .tcap b { font-weight: bold; }
+  table { border-collapse: collapse; margin: 0 auto 8pt; font-size: 8.6pt; line-height: 1.22;
+          break-inside: avoid; text-align: left; }
+  th, td { padding: 1.6pt 5pt; vertical-align: top; }
+  thead th { border-top: 1px solid #000; border-bottom: 0.6px solid #000; font-weight: bold; }
+  tbody tr:last-child td { border-bottom: 1px solid #000; }
+  td.n, th.n { text-align: right; }
+  .clip { overflow: hidden; margin: 0 auto; }
+  .clip img { width: 100%; display: block; }
+  .shot { border: 0.5px solid #999; }
+  .refs { font-size: 9pt; padding-left: 1.8em; }
+  .refs li { margin-bottom: 2pt; }
+  svg text { font-family: Arial, Helvetica, sans-serif; }
+  .pb { break-before: page; }
+</style>
+</head>
+<body>
+
+<h1 class="title">Serviço <i>Over-the-Top</i> para entrega de multimédia<br>sobre uma rede <i>overlay</i> aplicacional</h1>
+<div class="authors">João Sousa, Pedro Gomes e Patrícia Monteiro</div>
+<div class="inst">Engenharia de Serviços em Rede, Trabalho Prático n.º 2, 2026/2027<br>
+Mestrado em Engenharia Informática, Universidade do Minho</div>
+
+<div class="abstract"><b>Resumo.</b> Este artigo descreve o protótipo de um serviço OTT de entrega de vídeo em tempo real,
+construído sobre uma rede <i>overlay</i> aplicacional em UDP e testado no emulador CORE. Cada nó corre o mesmo programa,
+que junta três módulos: o <i>overlay</i> (entrada por <i>bootstrapper</i>, vizinhos, deteção de quedas), o
+<i>routing</i> (rotas por fluxo construídas a partir de anúncios periódicos do servidor, com o atraso medido como
+1.º critério e o número de saltos como 2.º) e o <i>streaming</i> (envio de MJPEG em pacotes numerados e fragmentados, e
+reprodução com <i>buffer</i>). O vídeo só é replicado onde os caminhos se separam, as rotas ficam inativas enquanto não houver
+clientes, e a rede adapta-se a falhas e a mudanças de atraso. Os testes no CORE (Cenários 1 e 2) confirmam as tabelas de rotas, a
+replicação, os dois critérios da métrica e a recuperação após falhas (0 a 10 s). O cenário final, com 2 servidores
+× 2 fluxos e 5 clientes, foi validado numa emulação local com os 20 nós: 20 frames/s em todos os clientes e
+recuperação da queda de um nó em 5 a 9 s.</div>
+<div class="keywords"><b>Palavras-chave:</b> OTT · <i>overlay</i> aplicacional · <i>multicast</i> aplicacional · encaminhamento por fluxo · <i>streaming</i> de vídeo · CORE</div>
+
+<h2>1&nbsp;&nbsp;Introdução</h2>
+<p>Se cada cliente abrir uma ligação ao servidor de vídeo, o servidor tem de gerar N fluxos idênticos, e as ligações
+partilhadas transportam o mesmo conteúdo várias vezes. Um serviço OTT evita-o com uma rede <i>overlay</i> aplicacional:
+programas instalados em máquinas da rede de suporte (<i>underlay</i>) reencaminham o vídeo entre si e replicam-no apenas nos
+pontos em que os caminhos para os clientes se separam, à semelhança de um <i>multicast</i> feito na camada de aplicação.</p>
+<p>O enunciado pede um protótipo com estas características: nós que entram e saem dinamicamente, com um <i>bootstrapper</i> que
+lhes indica os vizinhos; uma tabela de rotas por fluxo (Fluxo, Origem, Métrica, Destinos, Estado), preenchida com métricas da
+rede; rotas alternativas, adaptadas a falhas e a mudanças nas condições da rede; pelo menos dois servidores com dois fluxos
+cada; e um cliente que reproduz o vídeo numa janela. O grupo implementou a Estratégia 2 da Etapa 1 (com recurso a vizinhos
+manuais), a Estratégia 1 da Etapa 2 (anúncios periódicos do servidor), o PING da Etapa 3 e o <i>streaming</i> da Etapa 4, a partir
+dos exemplos do livro de apoio [1,2].</p>
+<p>A secção 2 apresenta a arquitetura. A secção 3 especifica os protocolos e a secção 4 descreve a implementação. A secção 5
+apresenta os testes e os resultados, a secção 6 discute as limitações e a secção 7 conclui.</p>
+
+<h2>2&nbsp;&nbsp;Arquitetura da solução</h2>
+<p>Todas as máquinas do <i>overlay</i> executam o mesmo programa, <code>ott.py</code>, com um único <i>socket</i> UDP (porta 5000).
+As opções de linha de comandos decidem o papel do nó: <i>bootstrapper</i> (<code>--config</code>), servidor de vídeo
+(<code>--serve NOME=FICHEIRO</code>, repetível), cliente (<code>--watch SERVIDOR/NOME</code>) ou simples nó intermédio. Um nó pode
+acumular papéis: no cenário final, o servidor S1 é também o <i>bootstrapper</i>, como sugere o enunciado.</p>
+<p>O programa é composto por três módulos com interfaces bem definidas (Fig. 1), cada um da responsabilidade de um membro do
+grupo. O <b>overlay</b> conhece os vizinhos, os seus endereços e o seu estado, e transporta bytes entre eles. O
+<b>routing</b> trabalha só com nomes de nós (nunca com IPs): mantém a tabela de rotas e decide para que vizinhos vai cada
+pacote. O <b>streaming</b> lê o vídeo, divide-o em pacotes e, no cliente, reconstrói e reproduz os frames, sem saber nada da
+topologia. O contrato entre os módulos (mensagens, funções e temporizadores) está no ficheiro <code>INTERFACES.md</code>.</p>
+
+<figure>
+<svg viewBox="0 0 520 210" width="100%" role="img" aria-label="Arquitetura de um nó">
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333"/></marker></defs>
+  <rect x="4" y="4" width="512" height="202" rx="6" fill="none" stroke="#555" stroke-dasharray="4 3"/>
+  <text x="14" y="20" font-size="10" fill="#555">ott.py — um processo por nó, um RLock partilhado por todas as chamadas ao router</text>
+  <rect x="20" y="30" width="480" height="44" rx="4" fill="#e8f1e4" stroke="#4d7a3a"/>
+  <text x="30" y="47" font-size="11" font-weight="bold">Streaming</text>
+  <text x="30" y="63" font-size="9.5">StreamSender: lê o .Mjpeg, fragmenta, 20 frames/s</text>
+  <text x="300" y="47" font-size="9.5">Receiver: junta fragmentos, buffer,</text>
+  <text x="300" y="63" font-size="9.5">reprodução (janela Tk ou --no-gui)</text>
+  <rect x="20" y="92" width="480" height="44" rx="4" fill="#e6eef8" stroke="#3a5f8a"/>
+  <text x="30" y="109" font-size="11" font-weight="bold">Routing</text>
+  <text x="30" y="125" font-size="9.5">Router: tabela por fluxo, ANNOUNCE, ACTIVATE/DEACTIVATE, PING, PROBE, replicação</text>
+  <rect x="20" y="154" width="480" height="44" rx="4" fill="#f6ece0" stroke="#9a6a2e"/>
+  <text x="30" y="171" font-size="11" font-weight="bold">Overlay</text>
+  <text x="30" y="187" font-size="9.5">Node: REGISTER/NEIGHBORS, HELLO (2 s), queda após 6 s, LEAVE, substitutos</text>
+  <text x="400" y="187" font-size="9.5" font-weight="bold">socket UDP :5000</text>
+  <line x1="80" y1="74" x2="80" y2="92" stroke="#333" marker-end="url(#a)"/>
+  <text x="86" y="86" font-size="8.5">send_data(stream, payload)</text>
+  <line x1="300" y1="92" x2="300" y2="74" stroke="#333" marker-end="url(#a)"/>
+  <text x="306" y="86" font-size="8.5">on_data(stream, payload)</text>
+  <line x1="80" y1="136" x2="80" y2="154" stroke="#333" marker-end="url(#a)"/>
+  <text x="86" y="148" font-size="8.5">send(to, data) · neighbors()</text>
+  <line x1="300" y1="154" x2="300" y2="136" stroke="#333" marker-end="url(#a)"/>
+  <text x="306" y="148" font-size="8.5">on_receive · on_neighbor_down · tick</text>
+</svg>
+<figcaption><b>Fig. 1.</b> Arquitetura de um nó: três módulos e as funções que os ligam.</figcaption>
+</figure>
+
+<p>O vídeo e o controlo partilham o mesmo <i>socket</i>. Um único ciclo de receção separa os datagramas: os que começam por
+<code>DATA|</code> e as mensagens JSON de <i>routing</i> vão para o <i>router</i>, e as restantes mensagens JSON vão para o
+<i>overlay</i>. Uma segunda <i>thread</i> chama <code>router.tick()</code> de 0,2 em 0,2 s e avisa o <i>router</i> quando um
+vizinho desaparece. Cada fluxo servido tem a sua <i>thread</i> de envio. Como o <i>router</i> não é <i>thread-safe</i>, todas
+as chamadas passam por um único <code>RLock</code> por nó.</p>
+<p>O <i>overlay</i> é definido num ficheiro JSON por cenário, lido pelo <i>bootstrapper</i>, com os nós (nome, IP, porta), as
+ligações lógicas e o grau mínimo. No cenário final (a figura 1 do enunciado) há 20 nós: os PCs n16–n25 e os <i>routers</i>
+n1–n10. Os servidores são o n16 (S1 e <i>bootstrapper</i>) e o n20 (S2), cada um com dois vídeos distintos
+(<code>video1</code> e <code>video2</code>). Os clientes são os do enunciado: n17, n18, n19, n22 e n23. O n17 e o n23 veem o mesmo
+fluxo, o que obriga a replicar.</p>
+
+<h2>3&nbsp;&nbsp;Especificação dos protocolos</h2>
+<p>Todas as mensagens viajam em UDP. As de controlo são um objeto JSON por datagrama e têm sempre os campos
+<code>type</code> e <code>from</code> (o nome do emissor). O emissor nunca é deduzido do endereço de origem, porque um <i>router</i>
+do CORE tem várias interfaces e, por isso, vários IPs. Os nomes de mensagens e de campos estão em inglês, por decisão do grupo.
+Um fluxo é identificado por <code>&lt;servidor&gt;/&lt;vídeo&gt;</code> (ex.: <code>n16/video2</code>), por isso vídeos com o mesmo
+nome em servidores diferentes nunca se confundem.</p>
+
+<h3>3.1&nbsp;&nbsp;Protocolo do overlay</h3>
+<div class="tcap"><b>Tabela 1.</b> Mensagens do <i>overlay</i> (além de <code>type</code> e <code>from</code>).</div>
+<table>
+<thead><tr><th>Mensagem</th><th>Sentido</th><th>Campos</th><th>Função</th></tr></thead>
+<tbody>
+<tr><td class="mono">REGISTER</td><td>nó → <i>bootstrapper</i></td><td class="mono">port</td><td>Registo; repetido de 5 em 5 s (“estou vivo”)</td></tr>
+<tr><td class="mono">NEIGHBORS</td><td><i>bootstrapper</i> → nó</td><td class="mono">reason, neighbors, min_degree</td><td>Lista de vizinhos <code>{id, ip, port}</code>; <code>reason</code> = <code>register</code> ou <code>replacement</code></td></tr>
+<tr><td class="mono">NEED_NEIGHBOR</td><td>nó → <i>bootstrapper</i></td><td class="mono">exclude</td><td>Pedido de vizinho substituto</td></tr>
+<tr><td class="mono">ERROR</td><td><i>bootstrapper</i> → nó</td><td class="mono">reason</td><td>Registo recusado (ID desconhecido ou duplicado)</td></tr>
+<tr><td class="mono">HELLO</td><td>nó ↔ vizinho</td><td class="mono">port</td><td><i>Keep-alive</i> de 2 em 2 s</td></tr>
+<tr><td class="mono">LEAVE</td><td>nó → vizinhos</td><td>—</td><td>Saída controlada</td></tr>
+</tbody></table>
+<p>Ao arrancar, um nó envia <code>REGISTER</code> ao <i>bootstrapper</i> (até 3 tentativas de 2 s) e recebe
+<code>NEIGHBORS</code> com os vizinhos que o ficheiro de configuração lhe atribui. Se o <i>bootstrapper</i> não responder,
+usa os vizinhos indicados em <code>--neighbors</code> (Estratégia 1 como recurso). Um vizinho passa a ativo quando responde a
+<code>HELLO</code> e é dado como caído ao fim de 6 s sem <code>HELLO</code>, ou de imediato se enviar <code>LEAVE</code>. Se um nó
+ficar com menos vizinhos ativos do que <code>min_degree</code>, pede um substituto com <code>NEED_NEIGHBOR</code> (Fig. 2). O
+<i>bootstrapper</i> valida a topologia ao arrancar (IDs, simetria das ligações, grau mínimo e conectividade) e esquece um nó ao
+fim de 15 s sem <code>REGISTER</code>.</p>
+
+<figure>
+<svg viewBox="0 0 520 200" width="100%" role="img" aria-label="Arranque e reparação de um nó">
+  <defs><marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333"/></marker></defs>
+  <g font-size="10" font-weight="bold" text-anchor="middle">
+    <rect x="20" y="4" width="90" height="20" fill="#eef1f5" stroke="#555"/><text x="65" y="18">Nó novo</text>
+    <rect x="265" y="4" width="90" height="20" fill="#eef1f5" stroke="#555"/><text x="310" y="18">Bootstrapper</text>
+    <rect x="410" y="4" width="90" height="20" fill="#eef1f5" stroke="#555"/><text x="455" y="18">Vizinho</text>
+  </g>
+  <g stroke="#999" stroke-dasharray="3 3"><line x1="65" y1="24" x2="65" y2="196"/><line x1="310" y1="24" x2="310" y2="196"/><line x1="455" y1="24" x2="455" y2="196"/></g>
+  <g font-size="8.2" text-anchor="middle">
+    <line x1="65" y1="42" x2="308" y2="42" stroke="#1f4fbf" stroke-width="1.4" marker-end="url(#b)"/><text x="187" y="38" fill="#1f4fbf">REGISTER {port}</text>
+    <line x1="310" y1="62" x2="67" y2="62" stroke="#1f4fbf" stroke-width="1.4" marker-end="url(#b)"/><text x="187" y="58" fill="#1f4fbf">NEIGHBORS {reason: register, neighbors, min_degree}</text>
+    <line x1="65" y1="84" x2="453" y2="84" stroke="#2e7d32" stroke-width="1.4" marker-end="url(#b)"/><text x="187" y="80" fill="#2e7d32">HELLO (de 2 em 2 s, nos dois sentidos)</text>
+    <line x1="455" y1="96" x2="67" y2="96" stroke="#2e7d32" stroke-width="1.4" marker-end="url(#b)"/>
+    <line x1="65" y1="118" x2="308" y2="118" stroke="#1f4fbf" stroke-width="1.4" stroke-dasharray="5 3" marker-end="url(#b)"/><text x="187" y="114" fill="#1f4fbf">REGISTER (de 5 em 5 s)</text>
+    <text x="463" y="142" fill="#b23a2a" text-anchor="start">✕ cai</text>
+    <rect x="72" y="132" width="230" height="13" fill="#fff"/>
+    <text x="187" y="142" fill="#555">6 s sem HELLO → caído; vizinhos &lt; min_degree</text>
+    <line x1="65" y1="162" x2="308" y2="162" stroke="#b25e00" stroke-width="1.4" marker-end="url(#b)"/><text x="187" y="158" fill="#b25e00">NEED_NEIGHBOR {exclude}</text>
+    <line x1="310" y1="184" x2="67" y2="184" stroke="#b25e00" stroke-width="1.4" marker-end="url(#b)"/><text x="187" y="180" fill="#b25e00">NEIGHBORS {reason: replacement, neighbors}</text>
+  </g>
+</svg>
+<figcaption><b>Fig. 2.</b> Arranque de um nó, manutenção dos vizinhos e pedido de substituto após uma queda.</figcaption>
+</figure>
+
+<h3>3.2&nbsp;&nbsp;Protocolo de routing</h3>
+<div class="tcap"><b>Tabela 2.</b> Mensagens de <i>routing</i> e de dados.</div>
+<table>
+<thead><tr><th>Mensagem</th><th>Sentido, período</th><th>Campos</th><th>Função</th></tr></thead>
+<tbody>
+<tr><td class="mono">PROBE / PROBE_REPLY</td><td>nó ↔ vizinho, 1 s</td><td class="mono">t</td><td>Medir o atraso da ligação (RTT/2)</td></tr>
+<tr><td class="mono">ANNOUNCE</td><td>servidor → inundação, 5 s</td><td class="mono">stream, server, delay, hops, path, seq</td><td>Anunciar o fluxo e o custo até ao servidor</td></tr>
+<tr><td class="mono">ACTIVATE / DEACTIVATE</td><td>cliente → servidor, 2 s</td><td class="mono">stream</td><td>Ativar ou desativar o ramo</td></tr>
+<tr><td class="mono">PING</td><td>servidor → rotas ativas</td><td class="mono">stream, path</td><td>Registar o percurso (Etapa 3)</td></tr>
+<tr><td class="mono">DATA</td><td>ao longo da árvore</td><td>fluxo, emissor, vídeo</td><td>Vídeo, sem ser recodificado</td></tr>
+</tbody></table>
+<figure>
+<img src="img/joao-000.png" style="width:66%" alt="Sequência ANNOUNCE, ACTIVATE e DATA">
+<figcaption><b>Fig. 3.</b> Anúncio, ativação pelo percurso inverso e envio do vídeo (Cenário 2).</figcaption>
+</figure>
+<p><b>Anúncio e tabela.</b> De 5 em 5 s, cada servidor inunda o <i>overlay</i> com um <code>ANNOUNCE</code> por fluxo,
+com <code>delay</code> = 0, <code>hops</code> = 0, <code>path</code> = [servidor] e um número de ronda <code>seq</code> novo. Cada nó
+soma a <code>delay</code> o atraso medido da ligação por onde o anúncio chegou, soma 1 a <code>hops</code>, junta-se a
+<code>path</code> e guarda o vizinho como candidato. Só reenvia a 1.ª cópia de cada ronda, ou uma cópia com métrica melhor, e
+nunca para trás (inundação controlada). A tabela guarda, por fluxo, a Origem (o melhor candidato), a Métrica, os Destinos e o
+Estado. Os restantes candidatos servem de rotas alternativas.</p>
+<p><b>Métrica (definida com o docente).</b> (1) Ganha o menor atraso até ao servidor. (2) O número de saltos só desempata quando
+os atrasos são iguais, isto é, quando diferem no máximo 2 ms ou 10 %; esta tolerância absorve o ruído das medições. (3) Em caso de
+empate total, fica a origem atual, o que evita oscilações.</p>
+<p><b>Ativação e replicação.</b> As rotas ficam inativas até um cliente enviar <code>ACTIVATE</code>, que sobe de origem em
+origem até ao servidor (Fig. 3). Cada nó junta quem pediu aos Destinos. O pedido é renovado de 2 em 2 s e expira ao fim de 6 s
+(<i>soft state</i>), por isso um cliente que morre sem avisar deixa de receber tráfego sozinho. Cada pacote é enviado uma vez a
+cada destino, por isso o vídeo só é duplicado onde os caminhos se separam.</p>
+<p><b>Sem ciclos.</b> Um nó ignora anúncios cujo <code>path</code> já o contém, reenvia cada cópia com a sua própria métrica e só
+considera candidatos da ronda atual, como no DSDV. Além disso, só aceita vídeo vindo da sua origem, por isso os dados nunca
+circulam.</p>
+
+
+
+<h3>3.3&nbsp;&nbsp;Protocolo de streaming</h3>
+<p>Os dados não são JSON. O <i>router</i> envolve o pacote de vídeo num envelope de texto, <code>DATA|&lt;stream&gt;|&lt;from&gt;|</code>,
+seguido dos bytes do pacote, que nunca abre nem recodifica. O pacote de vídeo tem um cabeçalho binário de 42 bytes, em
+<i>network byte order</i>, seguido de até 1300 bytes de JPEG (Fig. 4). O número de sequência é o do frame, e
+<code>frag_index</code>/<code>frag_count</code> identificam cada pedaço, por isso cada pacote fica numerado de forma única,
+como pede a Etapa 4. O <code>timestamp_ms</code> permite ao cliente medir o atraso de ponta a ponta.</p>
+
+<figure>
+<svg viewBox="0 0 520 92" width="100%" role="img" aria-label="Formato do pacote de dados">
+  <g font-size="8.6" text-anchor="middle">
+    <rect x="4" y="8" width="150" height="26" fill="#e6eef8" stroke="#3a5f8a"/><text x="79" y="25" font-family="Consolas,monospace">DATA|n16/video1|n10|</text>
+    <rect x="154" y="8" width="362" height="26" fill="#e8f1e4" stroke="#4d7a3a"/><text x="335" y="25">pacote de vídeo (opaco para o router): cabeçalho 42 B + JPEG ≤ 1300 B</text>
+    <text x="79" y="47" fill="#3a5f8a">envelope do router (≈ 20–30 B)</text>
+    <text x="335" y="47" fill="#4d7a3a">cabeçalho do pacote de vídeo, em detalhe:</text>
+  </g>
+  <g font-size="8" text-anchor="middle">
+    <rect x="4"   y="58" width="30"  height="28" fill="#fff" stroke="#4d7a3a"/><text x="19"  y="70">magic</text><text x="19" y="81">4</text>
+    <rect x="34"  y="58" width="24"  height="28" fill="#fff" stroke="#4d7a3a"/><text x="46"  y="70">ver</text><text x="46" y="81">1</text>
+    <rect x="58"  y="58" width="24"  height="28" fill="#fff" stroke="#4d7a3a"/><text x="70"  y="70">type</text><text x="70" y="81">1</text>
+    <rect x="82"  y="58" width="70"  height="28" fill="#fff" stroke="#4d7a3a"/><text x="117" y="70">server_id</text><text x="117" y="81">16</text>
+    <rect x="152" y="58" width="44"  height="28" fill="#fff" stroke="#4d7a3a"/><text x="174" y="70">stream_id</text><text x="174" y="81">2</text>
+    <rect x="196" y="58" width="40"  height="28" fill="#fff" stroke="#4d7a3a"/><text x="216" y="70">seq</text><text x="216" y="81">4</text>
+    <rect x="236" y="58" width="44"  height="28" fill="#fff" stroke="#4d7a3a"/><text x="258" y="70">frag_index</text><text x="258" y="81">2</text>
+    <rect x="280" y="58" width="44"  height="28" fill="#fff" stroke="#4d7a3a"/><text x="302" y="70">frag_count</text><text x="302" y="81">2</text>
+    <rect x="324" y="58" width="56"  height="28" fill="#fff" stroke="#4d7a3a"/><text x="352" y="70">timestamp_ms</text><text x="352" y="81">8</text>
+    <rect x="380" y="58" width="48"  height="28" fill="#fff" stroke="#4d7a3a"/><text x="404" y="70">payload_len</text><text x="404" y="81">2</text>
+    <rect x="428" y="58" width="88"  height="28" fill="#f3f3f3" stroke="#4d7a3a"/><text x="472" y="70">JPEG</text><text x="472" y="81">≤ 1300</text>
+  </g>
+</svg>
+<figcaption><b>Fig. 4.</b> Datagrama de vídeo: envelope do <i>router</i> e cabeçalho do pacote de <i>streaming</i> (tamanhos em bytes).</figcaption>
+</figure>
+<p>O tamanho máximo foi escolhido para que nenhum datagrama ultrapasse o MTU de 1500 bytes: 1300 + 42 + cerca de 30 (envelope)
++ 28 (cabeçalhos UDP/IP) ≈ 1400 bytes. Assim, a rede nunca tem de fragmentar ao nível IP, e a perda de um pacote custa apenas
+um pedaço de um frame. O <code>server_id</code> é o nome do nó servidor, e o <code>stream_id</code> é o número do vídeo nesse servidor,
+pela ordem dos nomes (<code>video1</code> → 1, <code>video2</code> → 2).</p>
+
+<h2>4&nbsp;&nbsp;Implementação</h2>
+<p>O protótipo foi escrito em Python 3, só com a biblioteca padrão (<code>socket</code>, <code>threading</code>, <code>json</code>,
+<code>struct</code>), mais Tkinter e Pillow para a janela do cliente. O código da solução tem cerca de 1900 linhas (sem contar os testes), organizadas por módulo
+(<code>Mixed_testing/</code>, <code>routing/</code>, <code>streaming/</code>), mais o <code>ott.py</code>, que as junta.</p>
+
+<h3>4.1&nbsp;&nbsp;Overlay</h3>
+<p>A classe <code>Node</code> mantém a tabela de vizinhos (estado <i>pendente</i>, <i>ativo</i> ou <i>caído</i>, e a origem de cada
+entrada: configuração, manual, substituto ou aprendido). Uma <i>thread</i> de manutenção envia os <code>HELLO</code>, verifica os
+temporizadores e repete o registo. O <i>bootstrapper</i> rejeita IDs desconhecidos e IDs já ativos noutra máquina. Um nó que
+recebe <code>HELLO</code> de um nó desconhecido aprende-o como vizinho, o que torna as ligações simétricas mesmo quando um dos lados
+arranca mais tarde. Para os outros módulos, o <i>overlay</i> oferece <code>send(to, data)</code>, <code>alive_neighbors()</code>
+e um mecanismo de aviso de quedas.</p>
+
+<h3>4.2&nbsp;&nbsp;Routing</h3>
+<p>A lógica está separada em duas classes. <code>TabelaRotas</code> é pura (sem rede nem relógio real) e guarda, por fluxo,
+os candidatos de cada ronda, a origem escolhida, os destinos ativos com o instante da última renovação, e a origem a montante
+já ativada. <code>Router</code> trata as mensagens, mede o atraso das ligações com <code>PROBE</code> (média móvel exponencial do RTT,
+α = 0,3) e, depois de cada acontecimento, “reconcilia” a ativação: se a melhor origem mudou e a rota está ativa, envia
+<code>DEACTIVATE</code> à antiga e <code>ACTIVATE</code> à nova. O número de ronda do servidor parte de <code>time()</code>, para não
+recomeçar em 0 se o servidor reiniciar. A consola do nó mostra a tabela no formato do enunciado (comando <code>routes</code>):</p>
+<pre>{Fluxo: Server/video1, Origem: Server, Atraso: 10.28 ms, Saltos: 1, Destinos: ['Node2', 'Node3'], Estado: ativa}</pre>
+
+<h3>4.3&nbsp;&nbsp;Streaming</h3>
+<p>O servidor parte do exemplo do livro [1,2]. <code>VideoStream</code> lê o ficheiro MJPEG frame a frame (5 dígitos ASCII com o
+tamanho, seguidos do JPEG) e recomeça no fim, mantendo a numeração crescente. Cada fluxo é uma <i>thread</i>
+<code>StreamSender</code> que envia 20 frames/s com um relógio monótono: se se atrasar, não tenta recuperar o tempo perdido com uma
+rajada. Os frames do <code>movie.Mjpeg</code> têm 4970 a 13 967 bytes (7,1 pacotes por frame em média, cerca de 142 pacotes/s e
+1,5 Mbit/s). Para os fluxos se distinguirem no ecrã, o 2.º vídeo (<code>movie2.Mjpeg</code>) é o mesmo clip espelhado, em tons de
+cinzento e com a etiqueta “VIDEO 2”, gerado por um <i>script</i>.</p>
+<p>O envio passa por um <code>OverlayTransport</code>, que chama <code>router.send_data()</code> com o <i>lock</i> do nó. Isto
+permitiu desenvolver e testar o <i>streaming</i> primeiro com UDP direto (<code>UdpTransport</code>) e trocar depois de transporte
+sem mudar o servidor nem o cliente.</p>
+<p>No cliente, o <code>Reassembler</code> guarda os pedaços de cada frame até estarem todos, aceita-os por qualquer ordem e
+entrega o frame completo. Descarta frames mais antigos do que o último mostrado (atrasados) e frames incompletos que fiquem mais de
+10 frames para trás, e conta perdas, atrasos e chegadas fora de ordem. Um número de frame mais de 100 frames (5 s) abaixo do
+último mostrado não é um pacote atrasado: significa que o servidor reiniciou e voltou a numerar a partir de 1, e o cliente recomeça
+em vez de descartar o fluxo novo. Os frames completos entram num <i>buffer</i>. A janela (Tkinter) só começa a reproduzir com 5
+frames no <i>buffer</i> e mostra um frame a cada 50 ms, o que absorve a irregularidade das chegadas. Se o <i>buffer</i> esvaziar,
+volta a encher antes de continuar. Com <code>--no-gui</code>, o cliente escreve uma linha por frame (número, tamanho e atraso), o
+que é útil dentro do CORE e nos testes automáticos.</p>
+
+<h3>4.4&nbsp;&nbsp;Parâmetros</h3>
+<div class="tcap"><b>Tabela 3.</b> Temporizadores do protótipo.</div>
+<table>
+<thead><tr><th>Temporizador</th><th class="n">Valor</th><th>Temporizador</th><th class="n">Valor</th></tr></thead>
+<tbody>
+<tr><td>HELLO</td><td class="n">2 s</td><td>ANNOUNCE do servidor</td><td class="n">5 s</td></tr>
+<tr><td>Vizinho caído sem HELLO</td><td class="n">6 s</td><td>PROBE (atraso da ligação)</td><td class="n">1 s</td></tr>
+<tr><td>Novo REGISTER</td><td class="n">5 s</td><td>Renovação do ACTIVATE</td><td class="n">2 s</td></tr>
+<tr><td><i>Bootstrapper</i> esquece um nó</td><td class="n">15 s</td><td>Destino expira sem renovação</td><td class="n">6 s</td></tr>
+<tr><td>Tentativas de REGISTER</td><td class="n">3 × 2 s</td><td>Rota expira sem ANNOUNCE</td><td class="n">15 s</td></tr>
+<tr><td>Frames por segundo</td><td class="n">20</td><td><i>Buffer</i> antes de reproduzir</td><td class="n">5 frames</td></tr>
+</tbody></table>
+
+<h2>5&nbsp;&nbsp;Testes e resultados</h2>
+<h3>5.1&nbsp;&nbsp;Testes automáticos</h3>
+<p>Cada módulo tem testes que correm sem o CORE (Tabela 4). Os do <i>routing</i> usam uma rede simulada com atraso por ligação e
+relógio controlado, incluindo topologias maiores, o cenário final e falhas aleatórias, em que se verifica que nunca há ciclos. Os
+testes de integração lançam processos <code>ott.py</code> reais em 127.0.0.1 e matam um nó a meio. As três branches de
+desenvolvimento juntam-se sem conflitos e todos os testes passam com o código junto.</p>
+<div class="tcap"><b>Tabela 4.</b> Testes automáticos (todos passam).</div>
+<table>
+<thead><tr><th>Conjunto</th><th>O que verifica</th></tr></thead>
+<tbody>
+<tr><td>Routing (27 testes)</td><td>Tabela, métrica e tolerância, inundação controlada, ativação, replicação, ausência de ciclos, falhas</td></tr>
+<tr><td>Overlay (9 testes)</td><td>Campos das mensagens, API para o <i>router</i>, deteção de quedas, mensagens inválidas</td></tr>
+<tr><td>Streaming (5 testes)</td><td>Frames idênticos após fragmentar e juntar, pedaços fora de ordem, 2 % de perdas, servidor reiniciado</td></tr>
+<tr><td>Integração (6 nós)</td><td>Vídeo nos 2 clientes; recuperação por outro caminho quando um nó morre</td></tr>
+<tr><td>2 × 2 (9 nós)</td><td>4 clientes, cada um com o seu fluxo e só esse; recuperação após falha</td></tr>
+<tr><td>Cenário final (20 nós)</td><td>Os papéis do cenário final; frames/s e tempo sem vídeo após a queda de um nó</td></tr>
+</tbody></table>
+
+<h3>5.2&nbsp;&nbsp;Cenários 1 e 2 no CORE</h3>
+<p>Os Cenários 1 e 2 do enunciado foram testados no CORE com ligações de 10 ms (Tabela 5). No Cenário 2, o Node1 tem uma única
+entrada para o fluxo, com origem no Server e com o Node2 e o Node3 nos Destinos (Fig. 5): é o ponto onde os caminhos se separam,
+como na rota de O2 do exemplo do enunciado. O atraso medido por ligação (≈ 10,3 ms) corresponde ao configurado.</p>
+<figure>
+<div class="clip shot" style="width:88%;aspect-ratio:1568/625"><img src="img/p6-002.png" alt="Node1 no Cenário 2"></div>
+<figcaption><b>Fig. 5.</b> Cenário 2, Node1: arranque, ativação pelo Node2 e tabela de rotas com dois destinos.</figcaption>
+</figure>
+<div class="tcap"><b>Tabela 5.</b> Resultados no CORE (Cenários 1 e 2, ligações de 10 ms).</div>
+<table>
+<thead><tr><th>Teste</th><th>Resultado</th></tr></thead>
+<tbody>
+<tr><td>Tabelas de rotas</td><td>Árvores esperadas; no C1, o Node tem os 2 clientes nos Destinos</td></tr>
+<tr><td>PING (Etapa 3)</td><td><code>['Server','Node','Client1']</code>; <code>['Server','Node1','Node2','Client1']</code></td></tr>
+<tr><td>Rotas inativas</td><td>Sem clientes, <code>Destinos: []</code>, inativa, e o servidor deixa de enviar</td></tr>
+<tr><td>Replicação</td><td>Link Server–Node1: 1117 pacotes em 10 s com 1 cliente e 1352 com 2; uma cópia dá 1015–1557, duas dariam 2030–3114</td></tr>
+<tr><td>Critério 1: atraso</td><td>Com 50 ms no link Node1–Node2, o Node2 escolhe 3 saltos / 32 ms em vez de 2 saltos / 61 ms</td></tr>
+<tr><td>Critério 2: saltos</td><td>30,40 contra ≈ 32 ms contam como empate, e ganha o caminho de 2 saltos</td></tr>
+<tr><td>Vídeo (C1)</td><td>Client1 a reproduzir; atraso de ponta a ponta de 27–29 ms (2 ligações de 10 ms)</td></tr>
+<tr><td>Saída controlada (LEAVE)</td><td>≈ 8 s sem vídeo (substituto + espera pelo ANNOUNCE seguinte)</td></tr>
+<tr><td>Avaria (<code>kill -9</code>)</td><td>Deteção em 6–7 s; vídeo de volta em ≈ 10 s (0 s quando já havia rota pelo outro vizinho)</td></tr>
+</tbody></table>
+<p>A replicação foi verificada contando os pacotes na ligação comum. Com dois clientes, o número fica dentro do intervalo de uma
+só cópia (o tamanho dos frames varia ao longo do vídeo) e longe do dobro: o servidor envia uma cópia e a duplicação acontece no
+Node1. Os dois critérios da métrica foram provados mudando o atraso de uma ligação no CORE (Fig. 6): com 50 ms no link
+Node1–Node2, o Node2 passa a receber pelo Node3, com mais saltos mas menos atraso. Quando o link volta a 10 ms, os atrasos ficam
+dentro da tolerância e o desempate pelos saltos devolve a rota ao Node1.</p>
+<figure>
+<img class="shot" src="img/joao-002.png" style="width:100%" alt="Critério 1">
+<img class="shot" src="img/joao-004.png" style="width:100%;margin-top:3pt" alt="Critério 2">
+<figcaption><b>Fig. 6.</b> Node2. Em cima: com 50 ms no link Node1–Node2, a rota passa pelo Node3 (3 saltos, 32 ms).
+Em baixo: com o link de volta a 10 ms, o empate é resolvido pelos saltos (via Node1, 2 saltos).</figcaption>
+</figure>
+<figure>
+<img class="shot" src="img/p14-004.png" style="width:96%" alt="Cliente no Cenário 1">
+<figcaption><b>Fig. 7.</b> Cenário 1, Client1 a reproduzir (<code>--no-gui</code>): atraso de 27–29 ms por frame e o PING com o percurso.</figcaption>
+</figure>
+<p>Nas falhas, o tempo sem vídeo é dominado por dois temporizadores: a deteção da queda no <i>overlay</i> (6 s sem
+<code>HELLO</code>) e, quando o nó precisa de um vizinho novo, a espera pelo <code>ANNOUNCE</code> seguinte (até 5 s) para aprender
+uma rota por ele. Na avaria do Node3 (Fig. 8), o Client2, que só tinha esse vizinho, deteta a queda, recebe o Node1 como
+substituto e ativa a rota por ele três segundos depois.</p>
+<figure>
+<img class="shot" src="img/joao-006.png" style="width:100%" alt="Avaria do Node3">
+<figcaption><b>Fig. 8.</b> Avaria do Node3 vista no Client2: deteção, vizinho substituto e nova rota pelo Node1.</figcaption>
+</figure>
+
+<h3>5.3&nbsp;&nbsp;Cenário final: 2 servidores × 2 fluxos</h3>
+<p>O cenário final usa os 20 nós da figura 1 do enunciado e os papéis da secção 2. O <i>script</i>
+<code>tools/core_final_2x2.sh</code> arranca o <code>ott.py</code> em todos os nós de uma sessão do CORE, mede os frames/s de
+cada cliente, mata um nó sem aviso (<code>kill -9</code>) e mede, segundo a segundo, quanto tempo cada cliente fica sem vídeo.
+O mesmo procedimento existe em versão local (<code>tests/test_final_local.py</code>), com os 20 nós em 127.0.0.1, a mesma
+topologia de <i>overlay</i> e os mesmos papéis. A Tabela 6 apresenta os resultados dessa versão. Como não há atraso nas ligações
+locais, as rotas seguem o número de saltos, e os tempos medem apenas os temporizadores dos protocolos.</p>
+<div class="tcap"><b>Tabela 6.</b> Cenário final (20 nós, emulação local): frames/s e maior intervalo sem vídeo após a queda de um nó.</div>
+<table>
+<thead><tr><th>Cliente</th><th>Fluxo</th><th class="n">Frames/s</th><th class="n">Sem vídeo, queda do n9</th><th class="n">Sem vídeo, queda do n5</th></tr></thead>
+<tbody>
+<tr><td>n17</td><td class="mono">n16/video1</td><td class="n">20,1</td><td class="n">5 s</td><td class="n">5 s</td></tr>
+<tr><td>n18</td><td class="mono">n16/video2</td><td class="n">20,1</td><td class="n">5 s</td><td class="n">5 s</td></tr>
+<tr><td>n19</td><td class="mono">n20/video1</td><td class="n">20,0</td><td class="n">0 s</td><td class="n">0 s</td></tr>
+<tr><td>n22</td><td class="mono">n20/video2</td><td class="n">20,0</td><td class="n">0 s</td><td class="n">0 s</td></tr>
+<tr><td>n23</td><td class="mono">n16/video1</td><td class="n">20,0</td><td class="n">5 s</td><td class="n">9 s</td></tr>
+</tbody></table>
+<p>Todos os clientes reproduzem o seu fluxo a 20 frames/s, nenhum recebe um fluxo que não pediu, e o n17 e o n23 recebem o mesmo
+fluxo a partir de uma única cópia do servidor. Depois da queda, todos voltam aos 20 frames/s. Os clientes do n20 não são afetados,
+porque as suas rotas não passam pelo n9 nem pelo n5. A queda do n5 custa mais ao n23 (9 s), porque era o seu único vizinho
+(<code>min_degree</code> = 1): o n23 tem de pedir um substituto ao <i>bootstrapper</i> e esperar pelo <code>ANNOUNCE</code> seguinte
+para ter uma rota por ele. Os tempos são consistentes com os do CORE nos Cenários 1 e 2.</p>
+
+<h2>6&nbsp;&nbsp;Discussão e limitações</h2>
+<p><b>Overlay e rede IP por baixo.</b> O <i>overlay</i> usa um IP por nó, e o OSPF da rede de suporte escolhe o caminho físico de
+cada ligação lógica sem considerar o atraso. No Cenário 2, a ligação lógica Node2–Node3 passava fisicamente pelo Node1 e media
+15 ms em vez de 10 ms (35 ms com o link lento). Na 1.ª tentativa do teste de atraso, isto fez a alternativa parecer também lenta,
+e a rota manteve-se. O <code>PROBE</code> mede o caminho IP real, que é o que o vídeo percorre, por isso a métrica estava correta.
+O teste funcionou depois de se fixar a rota IP direta entre os dois nós. Pela mesma razão, matar o processo de um nó não corta o
+tráfego IP que atravessa essa máquina. Uma solução é indicar, por vizinho, o endereço da ligação partilhada.</p>
+<p><b>Tempo de recuperação.</b> A recuperação de uma falha (5 a 10 s) é dominada pela deteção no <i>overlay</i> (6 s) e pela espera
+pelo anúncio seguinte (até 5 s). Ambas podem ser reduzidas: declarando a queda ao fim de 3 <code>PROBE</code> sem resposta (≈ 3 s),
+e enviando logo as rotas conhecidas a um vizinho novo (<i>triggered update</i>).</p>
+<p><b>Grau mínimo e papel dos routers.</b> Os cenários usam <code>min_degree</code> = 1, por isso um cliente com um só vizinho depende do
+<i>bootstrapper</i> para recuperar (o caso do n23). Subir o grau mínimo para 2 dá a esses nós uma rota alternativa imediata. No
+cenário final, os <i>routers</i> n1–n10 também correm o <code>ott.py</code>, o que o CORE permite mas o enunciado desaconselha numa
+rede real. A alternativa é um <i>overlay</i> só com os PCs e menos nós intermédios, à custa de menos caminhos alternativos.</p>
+<p><b>Outras limitações.</b> O <i>bootstrapper</i> é um ponto único de falha para a entrada de nós novos (o <i>overlay</i> já formado
+continua a funcionar). A métrica não considera perdas nem largura de banda. Não há retransmissão do vídeo, o que é a opção
+certa para tempo real: perder um frame é melhor do que mostrá-lo tarde.</p>
+
+<h2>7&nbsp;&nbsp;Conclusões e trabalho futuro</h2>
+<p>O protótipo cumpre os requisitos mínimos do enunciado: nós que entram e saem dinamicamente com a ajuda de um
+<i>bootstrapper</i>; uma tabela de rotas por fluxo construída por anúncios periódicos do servidor, com inundação controlada e
+uma métrica baseada no atraso medido; ativação dos ramos só quando há clientes; replicação apenas onde os caminhos se separam;
+adaptação a falhas e a mudanças de atraso; dois servidores com dois fluxos cada; e um cliente que reproduz o vídeo com
+<i>buffer</i>. A separação em três módulos com um contrato escrito permitiu ao grupo trabalhar em paralelo e testar cada parte de
+forma isolada antes da integração.</p>
+<p>Como trabalho futuro, propõe-se reduzir o tempo de recuperação (deteção por <code>PROBE</code> e <i>triggered updates</i>), subir o
+grau mínimo do <i>overlay</i>, incluir as perdas e a largura de banda na métrica, usar um endereço por vizinho para que as ligações
+lógicas sigam o cabo partilhado, e tornar o <i>bootstrapper</i> redundante.</p>
+
+<h2 style="margin-top:12pt">Referências</h2>
+<ol class="refs">
+<li>Kurose, J., Ross, K.: Computer Networking: A Top-Down Approach, 9th edn. Pearson (2025). Programming assignments:
+<span class="mono">gaia.cs.umass.edu/kurose_ross/programming.php</span></li>
+<li>Equipa docente de ESR: Exemplos de programação adaptados (ProgEx). Universidade do Minho (2026).
+<span class="mono">www.di.uminho.pt/~flavio/ESR/ProgEx.zip</span></li>
+<li>Perkins, C., Bhagwat, P.: Highly Dynamic Destination-Sequenced Distance-Vector Routing (DSDV) for Mobile Computers.
+In: Proc. ACM SIGCOMM ’94, pp. 234–244 (1994)</li>
+<li>CORE — Common Open Research Emulator. <span class="mono">github.com/coreemu/core</span></li>
+</ol>
+
+</body>
+</html>

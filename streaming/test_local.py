@@ -7,6 +7,7 @@ test_local.py - Checks the module without any network (checklist Fase 3/4).
 2. Splits each frame into packets, encodes them to bytes and decodes them back.
 3. Rebuilds the frames and checks they are byte-for-byte identical.
 4. Repeats with packets shuffled (out of order) and with some packets lost.
+5. Restarts the server (frame numbers back to 1): the client keeps playing.
 """
 
 import os
@@ -82,6 +83,23 @@ def test_losses(frames, loss=0.02):
           % (loss * 100, count, len(frames) - count, len(frames), sent))
 
 
+def test_server_restart(frames):
+    """The server restarts (frame numbers start again at 1): the client must keep playing."""
+    r = Reassembler()
+    for f in frames[:300]:                      # 15 s of video, last frame shown = 300
+        for p in split_frame("S1", 1, f):
+            r.add(p)
+    shown = 0
+    for i, f in enumerate(frames[:40], start=1):   # restarted server: frames 1..40 again
+        restarted = type(f)(i, f.data)
+        for p in split_frame("S1", 1, restarted):
+            if r.add(p):
+                shown += 1
+    assert shown == 40, "after the restart only %d/40 frames were shown" % shown
+    assert r.stats["restarts"] == 1
+    print("OK  server restart: %d/40 new frames shown (not dropped as late)" % shown)
+
+
 def test_garbage():
     assert VideoPacket.decode(b"HELLO") is None
     assert VideoPacket.decode(b"X" * 100) is None
@@ -96,5 +114,6 @@ if __name__ == "__main__":
     test_perfect(frames)
     test_shuffled_inside_frame(frames)
     test_losses(frames)
+    test_server_restart(frames)
     test_garbage()
     print("All tests passed.")

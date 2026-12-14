@@ -14,8 +14,8 @@ PACKET FORMAT  (42-byte header + data)
    0     4    magic         always b"OTTV" -> "this is one of our video packets"
    4     1    version       format version (1)
    5     1    type          1 = video data
-   6    16    server_id     who sent it: the server's IP, e.g. "10.0.0.20"
-                            (16 chars fits any IPv4 address; padded with zeros)
+   6    16    server_id     who sent it: the server's node ID, e.g. "n16"
+                            (as in INTERFACES.md; max 16 chars, padded with zeros)
   22     2    stream_id     which video of that server, e.g. 1 or 2
   24     4    seq           frame number (1, 2, 3, ...)
   28     2    frag_index    which piece of the frame this is (0, 1, 2, ...)
@@ -109,21 +109,35 @@ class Reassembler:
     - If a frame never completes (a piece was lost), it is thrown away once
       we are `max_pending` frames past it.
     - Frames older than the last one delivered are "late" and discarded.
+    - A frame number far below the last one delivered (more than
+      `restart_gap` frames) is not a late packet: the server was restarted
+      and is counting from 1 again. We start over instead of discarding the
+      new stream as "late" until it passes the old numbers.
     Keeps statistics so we can show losses in the client / report.
     """
 
-    def __init__(self, max_pending=10):
+    def __init__(self, max_pending=10, restart_gap=100):
         self.max_pending = max_pending
+        self.restart_gap = restart_gap   # 100 frames = 5 s at 20 frames/s
         self.pending = {}            # seq -> {frag_index: payload}
         self.frag_counts = {}        # seq -> frag_count
         self.last_delivered = 0      # highest seq handed out
         self.stats = {"packets": 0, "frames": 0, "late": 0,
-                      "incomplete": 0, "missing": 0, "out_of_order": 0}
+                      "incomplete": 0, "missing": 0, "out_of_order": 0,
+                      "restarts": 0}
         self._highest_seen = 0
 
     def add(self, pkt):
         """Give it a packet. Returns (seq, jpeg_bytes) when a frame is complete, else None."""
         self.stats["packets"] += 1
+
+        if self.last_delivered and pkt.seq + self.restart_gap < self.last_delivered:
+            # Real late packets are a few frames behind, never 5 s: the server restarted.
+            self.pending.clear()
+            self.frag_counts.clear()
+            self.last_delivered = 0
+            self._highest_seen = 0
+            self.stats["restarts"] += 1
 
         if pkt.seq < self._highest_seen:
             self.stats["out_of_order"] += 1
