@@ -45,8 +45,8 @@ import threading
 import time
 
 BUFFER = 65535              # um datagrama de vídeo tem ~1,4 KB; o contrato pede pelo menos 2048
-HELLO_INTERVAL = 2.0        # período dos keep-alives
-DEAD_TIMEOUT = 6.0          # sem HELLO durante este tempo -> vizinho caído
+HELLO_INTERVAL = 1.0        # período dos keep-alives
+DEAD_TIMEOUT = 3.0          # sem HELLO durante este tempo -> vizinho caído
 REREGISTER_INTERVAL = 5.0   # re-registo periódico no bootstrapper
 ACTIVE_TIMEOUT = 15.0       # bootstrapper: sem REGISTER durante este tempo -> nó inativo
 REGISTER_RETRIES = 3        # tentativas de REGISTER no arranque (UDP pode perder pacotes)
@@ -65,6 +65,8 @@ class Node:
         self.porta = porta
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.bind(("0.0.0.0", porta))
+        if hasattr(socket, "SIO_UDP_CONNRESET"):
+            self.sock.ioctl(socket.SIO_UDP_CONNRESET, False)
         self.lock = threading.RLock()
         self.parar = threading.Event()
 
@@ -408,6 +410,8 @@ class Node:
         while not self.parar.is_set():
             try:
                 dados, addr = self.sock.recvfrom(BUFFER)
+            except ConnectionResetError:
+                continue
             except OSError:
                 break
             if self.parar.is_set() or addr is None:       # fechar() acordou o recvfrom

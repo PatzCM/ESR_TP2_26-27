@@ -5,9 +5,9 @@ Constrói e mantém a rede de nós: quem são os vizinhos de cada nó, se estão
 | Ficheiro | O quê |
 |---|---|
 | `Mixed_testing/no_ott_mixed.py` | Nó overlay: bootstrapper + vizinhos manuais, HELLO, LEAVE, API para o router |
-| `Mixed_testing/lancar_overlay.py` | Arranca, pára e inspeciona todos os nós do CORE |
+| `Mixed_testing/lancar_overlay.py` | Arranca, pára e inspeciona todos os nós do CORE (só overlay, ou `--ott` com routing e vídeo) e escreve comandos na consola de cada nó (`cmd`) |
 | `Mixed_testing/cenario1.json`, `cenario2.json`, `cenarioF.json` | Topologias do overlay |
-| `interface_overlay/test_overlay_api.py` | 9 testes em localhost (campos das mensagens, API, deteção de quedas) |
+| `interface_overlay/test_overlay_api.py` | 10 testes em localhost (campos das mensagens, API, deteção de quedas, erro do Windows) |
 | `interface_overlay/OVERLAY.md` | Este ficheiro |
 | `interface_overlay/TESTES_OVERLAY.md` | Guia de testes do módulo |
 
@@ -21,7 +21,7 @@ JSON sobre UDP, um objeto por datagrama. Todas têm `type` e `from` (ID do nó q
 | `NEIGHBORS` | bootstrapper → nó | `reason` (`"register"` ou `"replacement"`), `neighbors` (lista de `{id, ip, port}`), `min_degree` |
 | `NEED_NEIGHBOR` | nó → bootstrapper | `exclude` (IDs que o nó já conhece) |
 | `ERROR` | bootstrapper → nó | `reason` |
-| `HELLO` | nó ↔ vizinho | `port`. De 2 em 2 s |
+| `HELLO` | nó ↔ vizinho | `port`. De 1 em 1 s |
 | `LEAVE` | nó → vizinhos e bootstrapper | — |
 | `MSG` | nó → vizinhos | `text` (só para testes) |
 
@@ -40,7 +40,7 @@ Tudo o que não for JSON do overlay é entregue ao router: datagramas que começ
 |---|---|---|
 | `node.send(to, data)` | router | Envia `data` (bytes) ao vizinho com ID `to`. Devolve `True` se enviou, `False` se `to` não é vizinho ou o envio falhou |
 | `node.alive_neighbors()` | router | Lista ordenada de IDs dos vizinhos ativos (já responderam a HELLO e não caíram) |
-| `node.add_down_listener(fn)` | router | Regista `fn(id)`, chamada quando um vizinho ativo cai (6 s sem HELLO ou `LEAVE`). Chamada uma só vez por queda, fora do lock da tabela de vizinhos. Um `fn` que lance exceção não afeta o overlay |
+| `node.add_down_listener(fn)` | router | Regista `fn(id)`, chamada quando um vizinho ativo cai (3 s sem HELLO ou `LEAVE`). Chamada uma só vez por queda, fora do lock da tabela de vizinhos. Um `fn` que lance exceção não afeta o overlay |
 | `node.attach_router(on_receive, types, lock=None)` | integração | Liga o router: `DATA\|…` e as mensagens com `type` em `types` vão para `on_receive(data)`, chamada com `lock` tomado (o `RLock` único do nó). Sem router ligado, esses datagramas são ignorados |
 | `node.fechar()` | integração | Pára as threads e liberta a porta, sem enviar `LEAVE` |
 | `node.terminar()` | integração | Envia `LEAVE` aos vizinhos e ao bootstrapper e fecha |
@@ -73,15 +73,15 @@ Ordem dos locks: o lock do router (`self.lock`) é sempre tomado **antes** do lo
 
 1. O bootstrapper lê o JSON da topologia e valida-o (IDs, simetria, grau mínimo, conectividade).
 2. Um nó novo envia `REGISTER` (3 tentativas de 2 s) e recebe `NEIGHBORS`. Sem resposta, usa `--neighbors`.
-3. Os vizinhos trocam `HELLO` de 2 em 2 s. Sem HELLO durante 6 s, o vizinho cai.
-4. Se um nó ficar com menos de `min_degree` vizinhos, envia `NEED_NEIGHBOR` e recebe `NEIGHBORS` com `reason: "replacement"`.
+3. Os vizinhos trocam `HELLO` de 1 em 1 s. Sem HELLO durante 3 s, o vizinho cai.
+4. Se um nó ficar com menos de `min_degree` vizinhos, envia `NEED_NEIGHBOR` e recebe `NEIGHBORS` com `reason: "replacement"`. Nos cenários 2 e final o `min_degree` é 2: um PC que só tem um router vizinho passa a ter substitutos assim que esse router cai (no cenário final, o `n23` e o `n24` ficam ligados ao `n7` e ao `n1` quando o `n5` cai).
 5. O bootstrapper esquece um nó ao fim de 15 s sem `REGISTER`.
 
 Linha de comandos: `--id`, `--port` (ou `--porta`), `--bootstrapper IP:PORTA`, `--config FICHEIRO`, `--neighbors ID=IP:PORTA ...` (ou `--vizinhos`).
 
 ## Limitações
 
-- A deteção de queda por timeout demora 6 s, e é isso que faz o vídeo congelar cerca de 5 s quando um nó morre sem `LEAVE`.
+- A deteção de queda por timeout demora 2 a 4 s (3 s sem HELLO, verificados de 1 em 1 s) quando um nó morre sem `LEAVE`. É a parte do overlay no tempo sem vídeo; o resto é do router.
 - O bootstrapper é um ponto único de falha para a entrada de nós novos (o overlay já formado continua a funcionar).
 - O bootstrapper rejeita um `REGISTER` do mesmo ID vindo de outro IP enquanto o nó está ativo. Num router com várias interfaces, o IP de origem pode mudar se a rota para o bootstrapper mudar.
 - Não há retransmissão: perdas de `REGISTER`, `HELLO` ou mensagens do router só se corrigem pela repetição periódica.
@@ -89,5 +89,5 @@ Linha de comandos: `--id`, `--port` (ou `--porta`), `--bootstrapper IP:PORTA`, `
 ## Testar
 
 ```bash
-python3 interface_overlay/test_overlay_api.py -v     # a partir da raiz; 9 testes, ~6 s, sem CORE
+python3 interface_overlay/test_overlay_api.py -v     # a partir da raiz; 10 testes, ~6 s, sem CORE
 ```

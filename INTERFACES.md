@@ -112,8 +112,8 @@ The `Router` is **not thread-safe**: it can't safely handle two calls at the sam
 
 | Timer | Value | Module |
 |---|---|---|
-| HELLO interval | 2 s | overlay |
-| Neighbour considered down after no HELLO | 6 s | overlay |
+| HELLO interval | 1 s | overlay |
+| Neighbour considered down after no HELLO | 3 s (checked every 1 s, so 2 to 4 s to detect) | overlay |
 | Re-register with bootstrapper | 5 s | overlay |
 | Bootstrapper forgets a node after no REGISTER | 15 s | overlay |
 | REGISTER attempts at start-up | 3 × 2 s, then use the manual neighbours | overlay |
@@ -148,13 +148,13 @@ Size check: 1300 + 42 + about 32 (`DATA|…|…|`) + 28 (UDP/IP headers) ≈ 140
 
 | Who | Change |
 |---|---|
-| **Pedro** | Rename `id` → `from` and `porta` → `port`, `motivo` → `reason`, `vizinhos` → `neighbors`, `excluir` → `exclude`, `texto` → `text`. Value `"substituto"` → `"replacement"`. Add `from` to NEIGHBORS and ERROR. Pass `DATA|…` and the routing message types to the router instead of rejecting them. Provide `send()` and `neighbors()`, and call `on_neighbor_down()` when a neighbour goes down. Merge `cenario1.json` and `cenario2.json` into `main`. |
+| **Pedro** | ✅ Wire fields renamed (`from`, `port`, `reason`, `neighbors`, `exclude`, `text`; value `"replacement"`; `from` in NEIGHBORS and ERROR). ✅ `DATA|…` and the routing types go to the router (`attach_router`). ✅ `send()`, `alive_neighbors()` and `add_down_listener()` provided; the router's `on_neighbor_down()` is called once per fall. ✅ `min_degree` 2 in scenarios 2 and final. Merge the Pedro branch into `main`. |
 | **João** | ✅ Wire fields renamed (`type`, `from`, `server`, `path`). ✅ Metric: delay first, hops as tie-break (`delay`, `hops`, `path` in ANNOUNCE). ✅ Shared functions renamed as in section 3 (`ott.py` and `OverlayTransport` updated). ✅ Names instead of IPs in the tests and in `no_ott_router.py`. ✅ `Sousa` merged into `main`. |
-| **Patz** | Nothing to rename. ✅ `OverlayTransport` added to `streaming/transport.py`. ✅ `ott.py` combines the three modules. ✅ Router calls in `ott.py` and `OverlayTransport` updated (by João). Update the overlay calls once Pedro's renames are in. |
+| **Patz** | Nothing to rename. ✅ `OverlayTransport` added to `streaming/transport.py`. ✅ `ott.py` combines the three modules. ✅ Router calls in `ott.py` and `OverlayTransport` updated (by João). Overlay calls in `ott.py` updated to Pedro's API. |
 
 ## 7. Running the combined node: `ott.py`
 
-`ott.py` (repo root) is the program every overlay machine runs. It implements sections 2 and 3: one receive loop that sorts datagrams, `send()`/`neighbors()` on top of Pedro's neighbour table, a `tick()` thread that also calls `on_neighbor_down()`, and the streaming server/client on top of the router. It uses the English router names; Pedro's overlay code still has its pre-rename names.
+`ott.py` (repo root) is the program every overlay machine runs. It implements sections 2 and 3: the overlay's receive thread sorts datagrams (`attach_router` sends `DATA|…` and routing types to the router under the node's lock), the router uses the overlay's `send()` and `alive_neighbors()`, `add_down_listener` calls `on_neighbor_down()` once per fall, a `tick()` thread drives the router, and the streaming server/client sit on top of the router.
 
 ```bash
 # Cenário 1 in CORE (names and IPs from Mixed_testing/cenario1.json)
@@ -164,4 +164,4 @@ python3 ott.py --id Client1 --bootstrapper 10.0.0.20:5000 --neighbors Node=10.0.
 ```
 `python3 ott.py --help` lists every option. Nodes that aren't playing video get a console: `neighbors`, `routes`, `ping`, `quit`.
 
-**Test on one machine, no CORE needed** (about 35 s): `python3 tests/test_integration_local.py`. It starts 6 nodes, checks both clients receive 20 frames/s, kills Node2, and checks Client1 gets the video back through Node3. The video freezes about 5 s after a node dies, because a neighbour is only declared down after 6 s without HELLO.
+**Test on one machine, no CORE needed** (about 35 s): `python3 tests/test_integration_local.py`. It starts 6 nodes, checks both clients receive 20 frames/s, kills Node2, and checks Client1 gets the video back through Node3. The video freezes for about 3 s after a node dies (measured 2.7 to 3.8 s): a neighbour is declared down after 3 s without HELLO (checked every 1 s), and the router then switches to the other route.
